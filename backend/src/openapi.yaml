@@ -1,0 +1,276 @@
+openapi: 3.0.3
+info:
+  title: Cadence — API de suivi de missions freelance
+  version: 1.0.0
+  description: |
+    API du module Full Stack JS (EFREI).
+    Toutes les routes `/api/missions` exigent un JWT : `Authorization: Bearer <token>`.
+    Un compte ne voit jamais les missions d'un autre : la mission d'un autre compte répond 404.
+servers:
+  - url: http://localhost:5000
+tags:
+  - name: Santé
+  - name: Authentification
+  - name: Missions
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              enum: [INVALID_INPUT, UNAUTHORIZED, NOT_FOUND, EMAIL_ALREADY_USED, INTERNAL_ERROR]
+            message:
+              type: string
+      example:
+        error: { code: INVALID_INPUT, message: 'amount : Entrée invalide : entier attendu, nombre reçu' }
+
+    Credentials:
+      type: object
+      additionalProperties: false
+      required: [email, password]
+      properties:
+        email: { type: string, format: email, example: alice@example.test }
+        password: { type: string, minLength: 8, example: MotDePasse123! }
+
+    User:
+      type: object
+      properties:
+        id: { type: string, example: 507f1f77bcf86cd799439011 }
+        email: { type: string, example: alice@example.test }
+
+    AuthResponse:
+      type: object
+      properties:
+        user: { $ref: '#/components/schemas/User' }
+        token: { type: string, description: JWT signé (HS256), valable 1 jour par défaut }
+
+    Status:
+      type: string
+      enum: [todo, in_progress, delivered, paid]
+
+    MissionInput:
+      type: object
+      additionalProperties: false
+      required: [title, client, amount, status]
+      properties:
+        title: { type: string, minLength: 1, maxLength: 120, description: Trimé avant validation }
+        client: { type: string, minLength: 1, maxLength: 120 }
+        amount: { type: integer, minimum: 1, description: Montant en centimes (12345 = 123,45 €) }
+        status: { $ref: '#/components/schemas/Status' }
+        dueDate: { type: string, format: date, nullable: true, example: '2026-12-15' }
+        description: { type: string, maxLength: 1000 }
+        deliverable: { type: string, maxLength: 500, description: Lien ou texte du rendu final }
+      example:
+        title: Refonte du site e-commerce
+        client: Maison Vert
+        amount: 220000
+        status: in_progress
+        dueDate: '2026-12-15'
+        description: Nouvelle page produit et paiement mobile.
+        deliverable: ''
+
+    MissionPatch:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      description: Au moins un champ. `id` et `ownerId` sont refusés.
+      properties:
+        title: { type: string, minLength: 1, maxLength: 120 }
+        client: { type: string, minLength: 1, maxLength: 120 }
+        amount: { type: integer, minimum: 1 }
+        status: { $ref: '#/components/schemas/Status' }
+        dueDate: { type: string, format: date, nullable: true }
+        description: { type: string, maxLength: 1000 }
+        deliverable: { type: string, maxLength: 500 }
+      example:
+        status: delivered
+
+    Mission:
+      type: object
+      properties:
+        id: { type: string, example: 507f1f77bcf86cd799439012 }
+        title: { type: string }
+        client: { type: string }
+        amount: { type: integer }
+        status: { $ref: '#/components/schemas/Status' }
+        dueDate: { type: string, format: date, nullable: true }
+        description: { type: string }
+        deliverable: { type: string }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+
+  parameters:
+    MissionId:
+      name: id
+      in: path
+      required: true
+      description: ObjectId MongoDB (24 caractères hexadécimaux)
+      schema: { type: string }
+
+  responses:
+    BadRequest:
+      description: Corps ou identifiant invalide
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Unauthorized:
+      description: JWT absent, invalide ou expiré
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    NotFound:
+      description: Mission absente ou appartenant à un autre compte
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+
+paths:
+  /api/health:
+    get:
+      tags: [Santé]
+      summary: Vérifier que l'API répond
+      responses:
+        '200':
+          description: API opérationnelle
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: ok }
+
+  /api/auth/register:
+    post:
+      tags: [Authentification]
+      summary: Créer un compte
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Credentials' }
+      responses:
+        '201':
+          description: Compte créé
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '409':
+          description: Email déjà utilisé
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /api/auth/login:
+    post:
+      tags: [Authentification]
+      summary: Se connecter
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Credentials' }
+      responses:
+        '200':
+          description: Connexion réussie
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401':
+          description: Email ou mot de passe incorrect
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /api/missions:
+    get:
+      tags: [Missions]
+      summary: Lister mes missions
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Missions du compte connecté (`{"items":[]}` si aucune)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/Mission' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    post:
+      tags: [Missions]
+      summary: Créer une mission
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MissionInput' }
+      responses:
+        '201':
+          description: Mission créée
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Mission' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /api/missions/{id}:
+    parameters:
+      - $ref: '#/components/parameters/MissionId'
+    get:
+      tags: [Missions]
+      summary: Voir une mission
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: La mission
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Mission' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Missions]
+      summary: Modifier une mission (partiel)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MissionPatch' }
+      responses:
+        '200':
+          description: Mission modifiée
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Mission' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [Missions]
+      summary: Supprimer une mission
+      security: [{ bearerAuth: [] }]
+      responses:
+        '204': { description: Mission supprimée, aucun corps }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
